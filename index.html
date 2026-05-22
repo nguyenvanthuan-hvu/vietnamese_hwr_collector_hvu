@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>HWR Dataset Collector for Smart Home</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            margin: 0;
+            padding: 15px;
+            background-color: #f4f6f9;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+        h2 { color: #2c3e50; margin-bottom: 5px; text-align: center; }
+        .info { font-size: 14px; color: #7f8c8d; margin-bottom: 15px; text-align: center; }
+        
+        #controls {
+            width: 100%;
+            max-width: 400px;
+            margin-bottom: 15px;
+        }
+        label { font-weight: bold; display: block; margin-top: 10px; color: #34495e; }
+        select, input {
+            width: 100%;
+            padding: 10px;
+            margin-top: 5px;
+            border: 1px solid #bdc3c7;
+            border-radius: 5px;
+            box-sizing: border-box;
+            font-size: 16px;
+        }
+
+        #canvas-container {
+            position: relative;
+            background: #ffffff;
+            border: 3px dashed #3498db;
+            border-radius: 10px;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+        }
+        /* touch-action: none cực kỳ quan trọng để chặn scroll màn hình khi vẽ */
+        canvas {
+            display: block;
+            touch-action: none; 
+            cursor: crosshair;
+        }
+
+        .btn-group {
+            display: flex;
+            width: 100%;
+            max-width: 400px;
+            gap: 10px;
+            margin-top: 15px;
+        }
+        button {
+            flex: 1;
+            padding: 12px;
+            font-size: 16px;
+            font-weight: bold;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+            transition: 0.2s;
+        }
+        #btn-clear { background-color: #e74c3c; color: white; }
+        #btn-save { background-color: #2ecc71; color: white; }
+        button:active { opacity: 0.8; }
+    </style>
+</head>
+<body>
+
+    <h2>Thu thập dữ liệu chữ viết tay Tiếng Việt</h2>
+    <div class="info">Viết câu lệnh tương ứng vào khung nét đứt phía dưới</div>
+
+    <div id="controls">
+        <label for="username">Mã người viết (User ID):</label>
+        <input type="text" id="username" value="user_01" placeholder="Ví dụ: user_01, user_02">
+
+        <label for="command">Câu lệnh Smart Home mục tiêu:</label>
+        <select id="command">
+            <option value="bat_den">Bật đèn</option>
+            <option value="tat_den">Tắt đèn</option>
+            <option value="mo_rem">Mở rèm cửa</option>
+            <option value="dong_rem">Đóng rèm cửa</option>
+            <option value="bat_dieu_hoa">Bật điều hòa</option>
+            <option value="tang_nhiet_do">Tăng nhiệt độ</option>
+        </select>
+    </div>
+
+    <div id="canvas-container">
+        <canvas id="paintCanvas" width="360" height="250"></canvas>
+    </div>
+
+    <div class="btn-group">
+        <button id="btn-clear">Xóa viết lại</button>
+        <button id="btn-save">Lưu dữ liệu (JSON)</button>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('paintCanvas');
+        const ctx = canvas.getContext('2d');
+        
+        // Cấu hình nét vẽ trực quan cho người dùng nhìn
+        ctx.strokeStyle = '#2c3e50';
+        ctx.lineWidth = 4;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+
+        // Cấu trúc dữ liệu lưu trữ chuỗi thời gian (Trajectory Data)
+        let currentStrokeId = 0;
+        let isDrawing = false;
+        let dataset = {
+            user_id: "",
+            command_label: "",
+            timestamp: "",
+            canvas_width: canvas.width,
+            canvas_height: canvas.height,
+            strokes: [] // Mảng chứa các nét vẽ đơn lẻ
+        };
+        
+        let currentStrokePoints = [];
+
+        // Hàm lấy tọa độ chuẩn tương đối với khung Canvas
+        function getCoordinates(e) {
+            const rect = canvas.getBoundingClientRect();
+            return {
+                x: Math.round(e.clientX - rect.left),
+                y: Math.round(e.clientY - rect.top),
+                t: Date.now() // Mốc thời gian mili-giây (Dữ liệu động học phục vụ GNN)
+            };
+        }
+
+        // Sự kiện 1: Bắt đầu đặt ngón tay/bút xuống (Tạo 1 nét vẽ mới - New Stroke)
+        canvas.addEventListener('pointerdown', (e) => {
+            isDrawing = true;
+            currentStrokeId++;
+            currentStrokePoints = [];
+            
+            const coords = getCoordinates(e);
+            ctx.beginPath();
+            ctx.moveTo(coords.x, coords.y);
+            
+            currentStrokePoints.push([coords.x, coords.y, coords.t]);
+            canvas.setPointerCapture(e.pointerId); // Khóa pointer đảm bảo bắt trọn nét
+        });
+
+        // Sự kiện 2: Di chuyển ngón tay (Ghi nhận chuỗi điểm liên tục trong nét)
+        canvas.addEventListener('pointermove', (e) => {
+            if (!isDrawing) return;
+            
+            const coords = getCoordinates(e);
+            ctx.lineTo(coords.x, coords.y);
+            ctx.stroke();
+            
+            currentStrokePoints.push([coords.x, coords.y, coords.t]);
+        });
+
+        // Sự kiện 3: Nhấc tay lên (Kết thúc 1 nét vẽ - End Stroke)
+        canvas.addEventListener('pointerup', (e) => {
+            if (!isDrawing) return;
+            isDrawing = false;
+            
+            if (currentStrokePoints.length > 0) {
+                dataset.strokes.push({
+                    stroke_id: currentStrokeId,
+                    points: currentStrokePoints
+                });
+            }
+            canvas.releasePointerCapture(e.pointerId);
+        });
+
+        // Chức năng Xóa khung vẽ để viết lại
+        document.getElementById('btn-clear').addEventListener('click', () => {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            dataset.strokes = [];
+            currentStrokeId = 0;
+        });
+
+        // Chức năng Xuất và Tải file dữ liệu đồ thị dạng JSON
+        document.getElementById('btn-save').addEventListener('click', () => {
+            if (dataset.strokes.length === 0) {
+                alert("Bạn chưa viết gì vào khung vẽ!");
+                return;
+            }
+
+            // Cập nhật siêu dữ liệu cấu trúc
+            dataset.user_id = document.getElementById('username').value.trim();
+            dataset.command_label = document.getElementById('command').value;
+            dataset.timestamp = new Date().toISOString();
+
+            // Chuyển đối tượng sang chuỗi văn bản JSON
+            const jsonString = JSON.stringify(dataset, null, 2);
+            
+            // Tạo liên kết tải tệp tự động về máy/điện thoại
+            const blob = new Blob([jsonString], { type: "application/json" });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            
+            // Tên file lưu tự động phân loại cấu trúc: user_label_time.json
+            const fileName = `${dataset.user_id}_${dataset.command_label}_${Date.now()}.json`;
+            
+            a.href = url;
+            a.download = fileName;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+            
+            // Tự động xóa canvas để chuẩn bị cho lượt viết tiếp theo
+            document.getElementById('btn-clear').click();
+            alert("Đã lưu dữ liệu nét vẽ thành công!");
+        });
+    </script>
+</body>
+</html>
